@@ -59,8 +59,7 @@ namespace HermesPOS.Views
                 - fixedColumnsWidth
                 - extraSpace;
 
-            if (availableWidth > 200)
-                ProductNameColumn.Width = availableWidth;
+            ProductNameColumn.Width = Math.Max(200, availableWidth);
         }
     }
 }

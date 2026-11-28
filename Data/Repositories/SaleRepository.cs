@@ -124,7 +124,8 @@ namespace HermesPOS.Data.Repositories
 				existingSale.Items = sale.Items;
 				existingSale.TotalAmount = sale.TotalAmount;
 				existingSale.SaleDate = sale.SaleDate;
-			}
+                existingSale.Comments = sale.Comments;
+            }
 		}
 		public async Task<Sale> GetByIdAsync(int id)
 		{

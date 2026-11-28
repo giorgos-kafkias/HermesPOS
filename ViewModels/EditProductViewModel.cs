@@ -1,4 +1,10 @@
-﻿using HermesPOS.Data.Repositories;
+﻿using Microsoft.Extensions.DependencyInjection;
+using HermesPOS.Data;
+using Microsoft.EntityFrameworkCore;
+using System.Data;
+using System.Linq;
+using System;
+using HermesPOS.Data.Repositories;
 using HermesPOS.Helpers;
 using HermesPOS.Models;
 using System.Collections.ObjectModel;
@@ -9,38 +15,39 @@ using System.Windows.Input;
 
 namespace HermesPOS.ViewModels
 {
-	public class EditProductViewModel : INotifyPropertyChanged
-	{
-		private readonly IUnitOfWork _unitOfWork;
-		private string _barcode;
-		private string _name;
+    public class EditProductViewModel : INotifyPropertyChanged
+    {
+        private readonly IServiceScopeFactory _scopeFactory;
+        private string _barcode;
+        private string _name;
         private string _priceText;
         private int _stock;
-		private Category _selectedCategory;
-		private Supplier _selectedSupplier;
-		private string _wholesalePriceText;
+        private int _initialStock;
+        private Category _selectedCategory;
+        private Supplier _selectedSupplier;
+        private string _wholesalePriceText;
 
-		public Product Product { get; private set; }
+        public Product Product { get; private set; }
 
-		public string Barcode
-		{
-			get => _barcode;
-			set
-			{
-				_barcode = value;
-				OnPropertyChanged(nameof(Barcode));
-			}
-		}
+        public string Barcode
+        {
+            get => _barcode;
+            set
+            {
+                _barcode = value;
+                OnPropertyChanged(nameof(Barcode));
+            }
+        }
 
-		public string Name
-		{
-			get => _name;
-			set
-			{
-				_name = value;
-				OnPropertyChanged(nameof(Name));
-			}
-		}
+        public string Name
+        {
+            get => _name;
+            set
+            {
+                _name = value;
+                OnPropertyChanged(nameof(Name));
+            }
+        }
 
         public string PriceText
         {
@@ -53,95 +60,101 @@ namespace HermesPOS.ViewModels
         }
 
         public string WholesalePriceText
-		{
-			get => _wholesalePriceText;
-			set
-			{
-				_wholesalePriceText = value;
-				OnPropertyChanged(nameof(WholesalePriceText));
-			}
-		}
+        {
+            get => _wholesalePriceText;
+            set
+            {
+                _wholesalePriceText = value;
+                OnPropertyChanged(nameof(WholesalePriceText));
+            }
+        }
 
-		public int Stock
-		{
-			get => _stock;
-			set
-			{
-				_stock = value;
-				OnPropertyChanged(nameof(Stock));
-			}
-		}
+        public int Stock
+        {
+            get => _stock;
+            set
+            {
+                _stock = value;
+                OnPropertyChanged(nameof(Stock));
+            }
+        }
 
-		public ObservableCollection<Category> Categories { get; set; } = new();
-		public ObservableCollection<Supplier> Suppliers { get; set; } = new();
+        public ObservableCollection<Category> Categories { get; set; } = new();
+        public ObservableCollection<Supplier> Suppliers { get; set; } = new();
 
-		public Category SelectedCategory
-		{
-			get => _selectedCategory;
-			set
-			{
-				_selectedCategory = value;
-				OnPropertyChanged(nameof(SelectedCategory));
-			}
-		}
+        public Category SelectedCategory
+        {
+            get => _selectedCategory;
+            set
+            {
+                _selectedCategory = value;
+                OnPropertyChanged(nameof(SelectedCategory));
+            }
+        }
 
-		public Supplier SelectedSupplier
-		{
-			get => _selectedSupplier;
-			set
-			{
-				_selectedSupplier = value;
-				OnPropertyChanged(nameof(SelectedSupplier));
-			}
-		}
+        public Supplier SelectedSupplier
+        {
+            get => _selectedSupplier;
+            set
+            {
+                _selectedSupplier = value;
+                OnPropertyChanged(nameof(SelectedSupplier));
+            }
+        }
 
-		public ICommand SaveCommand { get; }
-		public ICommand CancelCommand { get; }
+        public ICommand SaveCommand { get; }
+        public ICommand CancelCommand { get; }
+        public event Action? RequestClose;
 
-		// ✅ Constructor ΔΕΝ δέχεται Product
-		public EditProductViewModel(IUnitOfWork unitOfWork)
-		{
-			_unitOfWork = unitOfWork;
+        // ✅ Constructor ΔΕΝ δέχεται Product
+        public EditProductViewModel(IServiceScopeFactory scopeFactory)
+        {
+            _scopeFactory = scopeFactory;
 
-			SaveCommand = new AsyncRelayCommand(SaveProduct);
-			CancelCommand = new RelayCommand(CloseWindow);
-		}
+            SaveCommand = new AsyncRelayCommand(SaveProduct);
+            CancelCommand = new RelayCommand(CloseWindow);
+        }
 
-		// ✅ Μέθοδος αρχικοποίησης
-		public void Initialize(Product product)
-		{
-			Product = product;
+        // ✅ Μέθοδος αρχικοποίησης
+        public void Initialize(Product product)
+        {
+            Product = product;
 
-			// ✅ Γεμίζουμε τις τιμές
-			Barcode = product.Barcode;
-			Name = product.Name;
+            // ✅ Γεμίζουμε τις τιμές
+            Barcode = product.Barcode;
+            Name = product.Name;
             PriceText = product.Price.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
             WholesalePriceText = product.WholesalePrice?.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
-			Stock = product.Stock;
-			SelectedCategory = product.Category;
-			SelectedSupplier = product.Supplier;
+            Stock = product.Stock;
+            _initialStock = product.Stock;
+            SelectedCategory = product.Category;
+            SelectedSupplier = product.Supplier;
 
-			// ✅ Φόρτωση Κατηγοριών & Προμηθευτών
-			LoadCategoriesAndSuppliers();
-		}
+            // ✅ Φόρτωση Κατηγοριών & Προμηθευτών
+            LoadCategoriesAndSuppliers();
+        }
 
-		private async void LoadCategoriesAndSuppliers()
-		{
-			var categories = await _unitOfWork.Categories.GetAllAsync();
-			var suppliers = await _unitOfWork.Suppliers.GetAllAsync();
+        private async void LoadCategoriesAndSuppliers()
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var categories = await uow.Categories.GetAllAsync();
+            var suppliers = await uow.Suppliers.GetAllAsync();
 
-			Categories.Clear();
-			Suppliers.Clear();
+            Categories.Clear();
+            Suppliers.Clear();
 
-			foreach (var category in categories)
-				Categories.Add(category);
+            foreach (var category in categories)
+                Categories.Add(category);
 
-			foreach (var supplier in suppliers)
-				Suppliers.Add(supplier);
-		}
+            foreach (var supplier in suppliers)
+                Suppliers.Add(supplier);
+            SelectedCategory = Categories.FirstOrDefault(c => c.Id == Product.CategoryId);
+            SelectedSupplier = Suppliers.FirstOrDefault(c => c.Id == Product.SupplierId);
+        }
 
-		private async Task SaveProduct()
-		{
+        private async Task SaveProduct()
+        {
             if (string.IsNullOrWhiteSpace(Barcode) ||
                 string.IsNullOrWhiteSpace(Name) ||
                 Stock < 0 ||
@@ -166,31 +179,41 @@ namespace HermesPOS.ViewModels
                 wholesalePrice = parsedWholesale;
             }
 
-            // ✅ Ενημέρωση του προϊόντος
-            Product.Barcode = Barcode;
-			Product.Name = Name;
-			Product.Price = parsedPrice;
-            Product.WholesalePrice = wholesalePrice;
-			Product.Stock = Stock;
-			Product.CategoryId = SelectedCategory.Id;
-			Product.SupplierId = SelectedSupplier.Id;
+            try
+            {
+                using var scope = _scopeFactory.CreateScope();
+                var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+                using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+                var product = await uow.Products.GetByIdAsync(Product.Id);
+                if (product == null) { MessageBox.Show("Το προϊόν δεν βρέθηκε."); return; }
+                if (Stock != _initialStock && product.Stock != _initialStock)
+                { MessageBox.Show("Το απόθεμα άλλαξε. Άνοιξε ξανά το προϊόν πριν το διορθώσεις."); return; }
+                product.Barcode = Barcode;
+                product.Name = Name;
+                product.Price = parsedPrice;
+                product.WholesalePrice = wholesalePrice;
+                if (Stock != _initialStock) product.Stock = Stock;
+                product.CategoryId = SelectedCategory.Id;
+                product.SupplierId = SelectedSupplier.Id;
+                await uow.CompleteAsync();
+                await transaction.CommitAsync();
+            }
+            catch (Exception ex) { MessageBox.Show(ex.Message, "Σφάλμα αποθήκευσης"); return; }
 
-			await _unitOfWork.Products.UpdateAsync(Product);
-			await _unitOfWork.CompleteAsync();
+            MessageBox.Show("Το προϊόν ενημερώθηκε επιτυχώς!", "Επιτυχία", MessageBoxButton.OK, MessageBoxImage.Information);
+            CloseWindow();
+        }
 
-			MessageBox.Show("Το προϊόν ενημερώθηκε επιτυχώς!", "Επιτυχία", MessageBoxButton.OK, MessageBoxImage.Information);
-			CloseWindow();
-		}
+        private void CloseWindow()
+        {
+            RequestClose?.Invoke();
+        }
 
-		private void CloseWindow()
-		{
-			Application.Current.Windows[1]?.Close();
-		}
-
-		public event PropertyChangedEventHandler PropertyChanged;
-		protected void OnPropertyChanged(string propertyName)
-		{
-			PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
-		}
-	}
+        public event PropertyChangedEventHandler PropertyChanged;
+        protected void OnPropertyChanged(string propertyName)
+        {
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+        }
+    }
 }

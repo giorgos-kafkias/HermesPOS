@@ -90,12 +90,13 @@
         </Style>
     </Window.Resources>
 
-    <Grid Margin="20">
+    <Grid Margin="20" IsEnabled="{Binding CanEditCart}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
@@ -153,7 +154,7 @@
                 <ListView.View>
                     <GridView>
                         <!-- Όνομα προϊόντος (CellTemplate για έλεγχο μεγέθους γραμματοσειράς) -->
-                        <GridViewColumn x:Name="ProductNameColumn" Header="Όνομα Προϊόντος" Width="280">
+                        <GridViewColumn x:Name="ProductNameColumn" Header="Όνομα Προϊόντος" Width="250">
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
                                     <TextBlock Text="{Binding Product.Name}"
@@ -288,7 +289,7 @@
                                                     </Trigger>
                                                 </ControlTemplate.Triggers>
                                             </ControlTemplate>
-                                        </Button.Template> 
+                                        </Button.Template>
                                     </Button>
                                 </DataTemplate>
                             </GridViewColumn.CellTemplate>
@@ -297,9 +298,26 @@
                 </ListView.View>
             </ListView>
         </Border>
+        <!-- Σχόλια συνολικής συναλλαγής -->
+        <StackPanel Grid.Row="4"
+            Orientation="Horizontal"
+            Margin="0,10,0,0">
 
+            <TextBlock Text="Σχόλια:"
+               FontSize="18"
+               FontWeight="SemiBold"
+               VerticalAlignment="Center"/>
+
+            <TextBox Text="{Binding Comments,
+                            Mode=TwoWay,
+                            UpdateSourceTrigger=PropertyChanged}"
+             Width="450"
+             FontSize="16"
+             Style="{StaticResource EnterCommitsTextBox}"/>
+
+        </StackPanel>
         <!-- Footer -->
-        <DockPanel Grid.Row="4" Margin="0,12">
+        <DockPanel Grid.Row="5" Margin="0,12">
             <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
                 <TextBlock Text="Σύνολο: " FontSize="22" Margin="10,0" TextDecorations="Underline"/>
                 <!-- ΠΟΛΥ ΜΕΓΑΛΟ τελικό ποσό -->

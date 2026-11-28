@@ -13,268 +13,294 @@ using HermesPOS.Views;
 
 namespace HermesPOS.ViewModels
 {
-	public class AdminPanelViewModel : INotifyPropertyChanged
-	{
-		private readonly IUnitOfWork _unitOfWork;
-		private readonly IServiceProvider _serviceProvider;
+    public class AdminPanelViewModel : INotifyPropertyChanged
+    {
+        private readonly IServiceScopeFactory _scopeFactory;
+        private readonly System.Threading.SemaphoreSlim _loadGate = new(1, 1);
+        private readonly IServiceProvider _serviceProvider;
 
-		// 🔹 Λίστες Δεδομένων
-		public ObservableCollection<Product> Products { get; set; } = new();
-		public ObservableCollection<Category> Categories { get; set; } = new();
-		public ObservableCollection<Supplier> Suppliers { get; set; } = new();
-		public BestsellerViewModel BestsellerViewModel { get; }
-		public SalesReportViewModel SalesReportViewModel { get; }
-		public ReceiveStockViewModel ReceiveStockViewModel { get; }
-		public LowStockProductsViewModel LowStockViewModel { get; }
+        // 🔹 Λίστες Δεδομένων
+        public ObservableCollection<Product> Products { get; set; } = new();
+        public ObservableCollection<Category> Categories { get; set; } = new();
+        public ObservableCollection<Supplier> Suppliers { get; set; } = new();
+        public BestsellerViewModel BestsellerViewModel { get; }
+        public SalesReportViewModel SalesReportViewModel { get; }
+        public ReceiveStockViewModel ReceiveStockViewModel { get; }
+        public LowStockProductsViewModel LowStockViewModel { get; }
         public QrReceptionViewModel QrReceptionViewModel { get; }
-		public MassPriceUpdateViewModel MassPriceUpdateViewModel { get; }
+        public MassPriceUpdateViewModel MassPriceUpdateViewModel { get; }
 
 
 
         // 🔹 Επιλεγμένα Στοιχεία
         private Product _selectedProduct;
-		public Product SelectedProduct
-		{
-			get => _selectedProduct;
-			set
-			{
-				_selectedProduct = value;
-				OnPropertyChanged(nameof(SelectedProduct));
-				UpdateCommandStates();
-			}
-		}
+        public Product SelectedProduct
+        {
+            get => _selectedProduct;
+            set
+            {
+                _selectedProduct = value;
+                OnPropertyChanged(nameof(SelectedProduct));
+                UpdateCommandStates();
+            }
+        }
 
         //αναζήτηση στα προιοντα
         private string _searchText;
-		public string SearchText
-		{
-			get => _searchText;
-			set
-			{
-				_searchText = value;
-				OnPropertyChanged(nameof(SearchText));
-				ApplyProductFilter(); // Ανανεώνει τα φιλτραρισμένα προϊόντα
-			}
-		}
+        public string SearchText
+        {
+            get => _searchText;
+            set
+            {
+                _searchText = value;
+                OnPropertyChanged(nameof(SearchText));
+                ApplyProductFilter(); // Ανανεώνει τα φιλτραρισμένα προϊόντα
+            }
+        }
 
-		public ObservableCollection<Product> FilteredProducts { get; set; } = new();
+        public ObservableCollection<Product> FilteredProducts { get; set; } = new();
 
 
-		private Category _selectedCategory;
-		public Category SelectedCategory
-		{
-			get => _selectedCategory;
-			set
-			{
-				_selectedCategory = value;
-				OnPropertyChanged(nameof(SelectedCategory));
-				UpdateCommandStates();
-			}
-		}
+        private Category _selectedCategory;
+        public Category SelectedCategory
+        {
+            get => _selectedCategory;
+            set
+            {
+                _selectedCategory = value;
+                OnPropertyChanged(nameof(SelectedCategory));
+                UpdateCommandStates();
+            }
+        }
 
-		private Supplier _selectedSupplier;
-		public Supplier SelectedSupplier
-		{
-			get => _selectedSupplier;
-			set
-			{
-				_selectedSupplier = value;
-				OnPropertyChanged(nameof(SelectedSupplier));
-				UpdateCommandStates();
-			}
-		}
+        private Supplier _selectedSupplier;
+        public Supplier SelectedSupplier
+        {
+            get => _selectedSupplier;
+            set
+            {
+                _selectedSupplier = value;
+                OnPropertyChanged(nameof(SelectedSupplier));
+                UpdateCommandStates();
+            }
+        }
 
-		// 🔹 Εντολές (Commands)
-		public ICommand AddProductCommand { get; }
-		public ICommand EditProductCommand { get; }
-		public ICommand DeleteProductCommand { get; }
+        // 🔹 Εντολές (Commands)
+        public ICommand AddProductCommand { get; }
+        public ICommand EditProductCommand { get; }
+        public ICommand DeleteProductCommand { get; }
 
-		public ICommand AddCategoryCommand { get; }
-		public ICommand EditCategoryCommand { get; }
-		public ICommand DeleteCategoryCommand { get; }
+        public ICommand AddCategoryCommand { get; }
+        public ICommand EditCategoryCommand { get; }
+        public ICommand DeleteCategoryCommand { get; }
 
-		public ICommand AddSupplierCommand { get; }
-		public ICommand EditSupplierCommand { get; }
-		public ICommand DeleteSupplierCommand { get; }
+        public ICommand AddSupplierCommand { get; }
+        public ICommand EditSupplierCommand { get; }
+        public ICommand DeleteSupplierCommand { get; }
         public ICommand ToggleActiveCommand { get; }
         public ICommand ExportSupplierProductsCommand { get; }
 
 
-        public AdminPanelViewModel(IUnitOfWork unitOfWork, IServiceProvider serviceProvider)
-		{
-			_unitOfWork = unitOfWork;
-			_serviceProvider = serviceProvider;
+        public AdminPanelViewModel(IServiceScopeFactory scopeFactory, IServiceProvider serviceProvider)
+        {
+            _scopeFactory = scopeFactory;
+            _serviceProvider = serviceProvider;
 
-            _ = LoadData();
+
 
             // 🔹 Δημιουργία των Commands
             AddProductCommand = new RelayCommand(AddProduct);
-			EditProductCommand = new RelayCommand(EditProduct, () => SelectedProduct != null);
-			DeleteProductCommand = new RelayCommand(DeleteProduct, () => SelectedProduct != null);
+            EditProductCommand = new RelayCommand(EditProduct, () => SelectedProduct != null);
+            DeleteProductCommand = new RelayCommand(DeleteProduct, () => SelectedProduct != null);
             ToggleActiveCommand = new RelayCommand(ToggleActive, () => SelectedProduct != null);
 
             AddCategoryCommand = new RelayCommand(AddCategory);
-			EditCategoryCommand = new RelayCommand(EditCategory, () => SelectedCategory != null);
-			DeleteCategoryCommand = new RelayCommand(DeleteCategory, () => SelectedCategory != null);
+            EditCategoryCommand = new RelayCommand(EditCategory, () => SelectedCategory != null);
+            DeleteCategoryCommand = new RelayCommand(DeleteCategory, () => SelectedCategory != null);
 
-			AddSupplierCommand = new RelayCommand(AddSupplier);
-			EditSupplierCommand = new RelayCommand(EditSupplier, () => SelectedSupplier != null);
-			DeleteSupplierCommand = new RelayCommand(DeleteSupplier, () => SelectedSupplier != null);
-			BestsellerViewModel = _serviceProvider.GetRequiredService<BestsellerViewModel>();
-			SalesReportViewModel = _serviceProvider.GetRequiredService<SalesReportViewModel>();
+            AddSupplierCommand = new RelayCommand(AddSupplier);
+            EditSupplierCommand = new RelayCommand(EditSupplier, () => SelectedSupplier != null);
+            DeleteSupplierCommand = new RelayCommand(DeleteSupplier, () => SelectedSupplier != null);
+            BestsellerViewModel = _serviceProvider.GetRequiredService<BestsellerViewModel>();
+            SalesReportViewModel = _serviceProvider.GetRequiredService<SalesReportViewModel>();
 
-			LowStockViewModel = serviceProvider.GetRequiredService<LowStockProductsViewModel>();
-			ReceiveStockViewModel = serviceProvider.GetRequiredService<ReceiveStockViewModel>();
+            LowStockViewModel = serviceProvider.GetRequiredService<LowStockProductsViewModel>();
+            ReceiveStockViewModel = serviceProvider.GetRequiredService<ReceiveStockViewModel>();
             QrReceptionViewModel = _serviceProvider.GetRequiredService<QrReceptionViewModel>();
-            ExportSupplierProductsCommand = new RelayCommand( ExportSupplierProducts,() => SelectedSupplier != null);
+            ExportSupplierProductsCommand = new RelayCommand(ExportSupplierProducts, () => SelectedSupplier != null);
             MassPriceUpdateViewModel = _serviceProvider.GetRequiredService<MassPriceUpdateViewModel>();
+            SalesReportViewModel.StockChanged = RefreshStockAsync;
+            ReceiveStockViewModel.StockChanged = RefreshStockAsync;
+            _ = LoadData();
         }
 
-		private async Task LoadData()
-		{
-			try
-			{
-				// ✅ Εκτέλεση των queries σειριακά
-				var products = await _unitOfWork.Products.GetAllAsync(null, "Category,Supplier");
-				var categories = await _unitOfWork.Categories.GetAllAsync();
-				var suppliers = await _unitOfWork.Suppliers.GetAllAsync();
+        private async Task RefreshStockAsync()
+        {
+            await LoadData();
+            await LowStockViewModel.OnTabSelected();
+        }
 
-				App.Current.Dispatcher.Invoke(() =>
-				{
-					Products.Clear();
-					Categories.Clear();
-					Suppliers.Clear();
+        private async Task LoadData()
+        {
+            await _loadGate.WaitAsync();
+            try
+            {
+                using var scope = _scopeFactory.CreateScope();
+                var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                var products = await uow.Products.GetAllAsync(null, "Category,Supplier");
+                var categories = await uow.Categories.GetAllAsync();
+                var suppliers = await uow.Suppliers.GetAllAsync();
 
-					foreach (var product in products) Products.Add(product);
-					foreach (var category in categories) Categories.Add(category);
-					foreach (var supplier in suppliers) Suppliers.Add(supplier);
+                App.Current.Dispatcher.Invoke(() =>
+                {
+                    Products.Clear();
+                    Categories.Clear();
+                    Suppliers.Clear();
 
-					ApplyProductFilter(); // 👉 γέμισε και τη FilteredProducts με όλα τα προϊόντα
-				});
-			}
-			catch (Exception ex)
-			{
-				Debug.WriteLine($"❌ Σφάλμα: {ex.Message}");
-			}
-		}
+                    foreach (var product in products) Products.Add(product);
+                    foreach (var category in categories) Categories.Add(category);
+                    foreach (var supplier in suppliers) Suppliers.Add(supplier);
+
+                    ApplyProductFilter(); // 👉 γέμισε και τη FilteredProducts με όλα τα προϊόντα
+                });
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"❌ Σφάλμα: {ex.Message}");
+            }
+            finally { _loadGate.Release(); }
+        }
 
 
-		private void UpdateCommandStates()
-		{
-			((RelayCommand)EditProductCommand).RaiseCanExecuteChanged();
-			((RelayCommand)DeleteProductCommand).RaiseCanExecuteChanged();
-			((RelayCommand)EditCategoryCommand).RaiseCanExecuteChanged();
-			((RelayCommand)DeleteCategoryCommand).RaiseCanExecuteChanged();
-			((RelayCommand)EditSupplierCommand).RaiseCanExecuteChanged();
-			((RelayCommand)DeleteSupplierCommand).RaiseCanExecuteChanged();
+        private void UpdateCommandStates()
+        {
+            ((RelayCommand)EditProductCommand).RaiseCanExecuteChanged();
+            ((RelayCommand)DeleteProductCommand).RaiseCanExecuteChanged();
+            ((RelayCommand)EditCategoryCommand).RaiseCanExecuteChanged();
+            ((RelayCommand)DeleteCategoryCommand).RaiseCanExecuteChanged();
+            ((RelayCommand)EditSupplierCommand).RaiseCanExecuteChanged();
+            ((RelayCommand)DeleteSupplierCommand).RaiseCanExecuteChanged();
             ((RelayCommand)ExportSupplierProductsCommand).RaiseCanExecuteChanged();
+            ((RelayCommand)ToggleActiveCommand).RaiseCanExecuteChanged();
         }
 
-		private void AddProduct()
-		{
-			var addProductViewModel = _serviceProvider.GetRequiredService<AddProductViewModel>();
-			var addProductWindow = new AddProductView (addProductViewModel);
-			addProductWindow.ShowDialog();
-			LoadData();
-		}
+        private void AddProduct()
+        {
+            using var dialogScope = _scopeFactory.CreateScope();
+            var addProductViewModel = dialogScope.ServiceProvider.GetRequiredService<AddProductViewModel>();
+            var addProductWindow = new AddProductView(addProductViewModel);
+            addProductWindow.ShowDialog();
+            LoadData();
+        }
 
-		private void EditProduct()
-		{
-			if (SelectedProduct == null) return;
+        private void EditProduct()
+        {
+            if (SelectedProduct == null) return;
 
-			var editProductViewModel = _serviceProvider.GetRequiredService<EditProductViewModel>();
-			editProductViewModel.Initialize(SelectedProduct);
+            using var dialogScope = _scopeFactory.CreateScope();
+            var editProductViewModel = dialogScope.ServiceProvider.GetRequiredService<EditProductViewModel>();
+            editProductViewModel.Initialize(SelectedProduct);
 
-			var editProductWindow = new EditProductWindow (editProductViewModel);
-			editProductWindow.ShowDialog();
-			LoadData();
-		}
+            var editProductWindow = new EditProductWindow(editProductViewModel);
+            editProductWindow.ShowDialog();
+            LoadData();
+        }
 
         private async void DeleteProduct()
         {
             if (SelectedProduct == null) return;
 
             var confirm = MessageBox.Show(
-                $"Θέλεις ΟΡΙΣΤΙΚΑ να διαγράψεις το προϊόν '{SelectedProduct.Name}' ;\n\n" +
-                $"• Θα διαγραφούν και όλες οι σχετικές γραμμές πώλησης (SaleItems).\n" +
-                $"• Η ενέργεια δεν μπορεί να αναιρεθεί.",
+                $"Θέλεις να απενεργοποιήσεις το προϊόν '{SelectedProduct.Name}' ;\n\n" +
+                $"• Το ιστορικό πωλήσεων διατηρείται.\n" +
+                $"• Μπορείς να ενεργοποιήσεις ξανά το προϊόν.",
                 "Επιβεβαίωση διαγραφής",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning);
 
             if (confirm != MessageBoxResult.Yes) return;
 
-            await _unitOfWork.Products.DeleteAsync(SelectedProduct.Id); // θα κάνει cascade στα SaleItems
-            await _unitOfWork.CompleteAsync();
+            using var scope = _scopeFactory.CreateScope();
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await uow.Products.DeleteAsync(SelectedProduct.Id);
+            await uow.CompleteAsync();
 
             await LoadData();
             UpdateCommandStates();
         }
 
         private void AddCategory()
-		{
-			var viewModel = _serviceProvider.GetRequiredService<EditCategoryOrSupplierViewModel>();
-			viewModel.Initialize(new Category(), null, async () => await LoadData());
+        {
+            using var dialogScope = _scopeFactory.CreateScope();
+            var viewModel = dialogScope.ServiceProvider.GetRequiredService<EditCategoryOrSupplierViewModel>();
+            viewModel.Initialize(new Category(), null, async () => await LoadData());
 
-			var window = new EditCategoryOrSupplierView (viewModel);
-			window.ShowDialog();
-		}
+            var window = new EditCategoryOrSupplierView(viewModel);
+            window.ShowDialog();
+        }
 
-		private void EditCategory()
-		{
-			if (SelectedCategory == null) return;
+        private void EditCategory()
+        {
+            if (SelectedCategory == null) return;
 
-			var viewModel = _serviceProvider.GetRequiredService<EditCategoryOrSupplierViewModel>();
-			viewModel.Initialize(SelectedCategory, null, async () => await LoadData());
+            using var dialogScope = _scopeFactory.CreateScope();
+            var viewModel = dialogScope.ServiceProvider.GetRequiredService<EditCategoryOrSupplierViewModel>();
+            viewModel.Initialize(SelectedCategory, null, async () => await LoadData());
 
-			var window = new EditCategoryOrSupplierView (viewModel);
-			window.ShowDialog();
-		}
+            var window = new EditCategoryOrSupplierView(viewModel);
+            window.ShowDialog();
+        }
 
-		private async void DeleteCategory()
-		{
-			if (SelectedCategory == null) return;
+        private async void DeleteCategory()
+        {
+            if (SelectedCategory == null) return;
 
-			if (MessageBox.Show($"Θέλετε να διαγράψετε την κατηγορία '{SelectedCategory.Name}'?",
-				"Επιβεβαίωση", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
-			{
-				await _unitOfWork.Categories.DeleteAsync(SelectedCategory.Id);
-				await _unitOfWork.CompleteAsync();
-				await LoadData();
-			}
-		}
+            if (MessageBox.Show($"Θέλετε να διαγράψετε την κατηγορία '{SelectedCategory.Name}'?",
+                "Επιβεβαίωση", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
+            {
+                using var scope = _scopeFactory.CreateScope();
+                var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                await uow.Categories.DeleteAsync(SelectedCategory.Id);
+                await uow.CompleteAsync();
+                await LoadData();
+            }
+        }
 
-		private void AddSupplier()
-		{
-			var viewModel = _serviceProvider.GetRequiredService<EditCategoryOrSupplierViewModel>();
-			viewModel.Initialize(null, new Supplier(), async () => await LoadData());
+        private void AddSupplier()
+        {
+            using var dialogScope = _scopeFactory.CreateScope();
+            var viewModel = dialogScope.ServiceProvider.GetRequiredService<EditCategoryOrSupplierViewModel>();
+            viewModel.Initialize(null, new Supplier(), async () => await LoadData());
 
-			var window = new EditCategoryOrSupplierView (viewModel);
-			window.ShowDialog();
-		}
+            var window = new EditCategoryOrSupplierView(viewModel);
+            window.ShowDialog();
+        }
 
-		private void EditSupplier()
-		{
-			if (SelectedSupplier == null) return;
+        private void EditSupplier()
+        {
+            if (SelectedSupplier == null) return;
 
-			var viewModel = _serviceProvider.GetRequiredService<EditCategoryOrSupplierViewModel>();
-			viewModel.Initialize(null, SelectedSupplier, async () => await LoadData());
-			var window = new EditCategoryOrSupplierView (viewModel );
-			window.ShowDialog();
-		}
+            using var dialogScope = _scopeFactory.CreateScope();
+            var viewModel = dialogScope.ServiceProvider.GetRequiredService<EditCategoryOrSupplierViewModel>();
+            viewModel.Initialize(null, SelectedSupplier, async () => await LoadData());
+            var window = new EditCategoryOrSupplierView(viewModel);
+            window.ShowDialog();
+        }
 
-		private async void DeleteSupplier()
-		{
-			if (SelectedSupplier == null) return;
+        private async void DeleteSupplier()
+        {
+            if (SelectedSupplier == null) return;
 
-			if (MessageBox.Show($"Θέλετε να διαγράψετε τον προμηθευτή '{SelectedSupplier.Name}'?",
-				"Επιβεβαίωση", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
-			{
-				await _unitOfWork.Suppliers.DeleteAsync(SelectedSupplier.Id);
-				await _unitOfWork.CompleteAsync();
-				await LoadData();
-			}
-		}
+            if (MessageBox.Show($"Θέλετε να διαγράψετε τον προμηθευτή '{SelectedSupplier.Name}'?",
+                "Επιβεβαίωση", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
+            {
+                using var scope = _scopeFactory.CreateScope();
+                var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                await uow.Suppliers.DeleteAsync(SelectedSupplier.Id);
+                await uow.CompleteAsync();
+                await LoadData();
+            }
+        }
         private void ExportSupplierProducts()
         {
             if (SelectedSupplier == null) return;
@@ -336,14 +362,17 @@ namespace HermesPOS.ViewModels
         {
             if (SelectedProduct == null) return;
 
-            SelectedProduct.IsActive = !SelectedProduct.IsActive;
-            await _unitOfWork.Products.UpdateAsync(SelectedProduct);
-            await _unitOfWork.CompleteAsync();
+            using var scope = _scopeFactory.CreateScope();
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var product = await uow.Products.GetByIdAsync(SelectedProduct.Id);
+            if (product == null) return;
+            product.IsActive = !product.IsActive;
+            await uow.CompleteAsync();
 
             MessageBox.Show(
-                SelectedProduct.IsActive
-                    ? $"Το προϊόν \"{SelectedProduct.Name}\" ενεργοποιήθηκε."
-                    : $"Το προϊόν \"{SelectedProduct.Name}\" απενεργοποιήθηκε.",
+                product.IsActive
+                    ? $"Το προϊόν \"{product.Name}\" ενεργοποιήθηκε."
+                    : $"Το προϊόν \"{product.Name}\" απενεργοποιήθηκε.",
                 "Ενημέρωση", MessageBoxButton.OK, MessageBoxImage.Information);
 
             await LoadData();
@@ -352,9 +381,9 @@ namespace HermesPOS.ViewModels
 
 
         public event PropertyChangedEventHandler PropertyChanged;
-		protected void OnPropertyChanged(string propertyName)
-		{
-			PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
-		}
-	}
+        protected void OnPropertyChanged(string propertyName)
+        {
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+        }
+    }
 }

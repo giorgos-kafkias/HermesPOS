@@ -96,6 +96,9 @@ namespace HermesPOS.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("Comments")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<DateTime>("SaleDate")
                         .HasColumnType("datetime2");
 
@@ -104,6 +107,8 @@ namespace HermesPOS.Migrations
                         .HasColumnType("decimal(18,2)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("SaleDate");
 
                     b.ToTable("Sales");
                 });
@@ -278,7 +283,7 @@ namespace HermesPOS.Migrations
                     b.HasOne("HermesPOS.Models.Product", "Product")
                         .WithMany("SaleItems")
                         .HasForeignKey("ProductId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.HasOne("HermesPOS.Models.Sale", "Sale")

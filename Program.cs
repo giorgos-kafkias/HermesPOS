@@ -12,40 +12,53 @@ using System.Windows;
 
 namespace HermesPOS
 {
-	public static class Program
-	{
-		[STAThread]
-		public static void Main()
-		{
-			var host = CreateHostBuilder().Build(); // Δημιουργία του Host για Dependency Injection
+    public static class Program
+    {
+        [STAThread]
+        public static void Main()
+        {
+            try
+            {
+                using var host = CreateHostBuilder().Build();
 
-			// 🔹 Εκτέλεση αρχικοποίησης της βάσης δεδομένων
-			using (var scope = host.Services.CreateScope())
-			{
-				var services = scope.ServiceProvider;
-				try
-				{
-					var context = services.GetRequiredService<ApplicationDbContext>();
-					context.Database.Migrate(); // Εφαρμογή των Migrations αν δεν έχουν γίνει
-					//SeedData.Initialize(services); // Κλήση της μεθόδου SeedData για αρχικοποίηση δεδομένων
-				}
-				catch (Exception ex)
-				{
-					Console.WriteLine($"Σφάλμα κατά την αρχικοποίηση της βάσης: {ex.Message}");
-				}
-			}
-			var app = new Application();
-			var mainWindow = host.Services.GetRequiredService<LoginWindow>(); // Ανάκτηση του κύριου παραθύρου
+                // Ξεχωριστό scope για την αρχικοποίηση της βάσης.
+                using (var migrationScope = host.Services.CreateScope())
+                {
+                    var db = migrationScope.ServiceProvider
+                        .GetRequiredService<ApplicationDbContext>();
+                    db.Database.Migrate();
+                }
 
-			app.Run(mainWindow); // Εκκίνηση της εφαρμογής WPF
-			host.Dispose(); // Διασφαλίζουμε ότι ο Host τερματίζεται σωστά
-		}
+                // Scope εφαρμογής: συμβατό με τα υπάρχοντα ViewModels.
+                using var applicationScope = host.Services.CreateScope();
+                var app = new Application();
+                var loginWindow = applicationScope.ServiceProvider
+                    .GetRequiredService<LoginWindow>();
 
-		private static IHostBuilder CreateHostBuilder()
-		{
-			return Host.CreateDefaultBuilder()
-				.ConfigureServices((context, services) =>
-				{
+                app.Run(loginWindow);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.TraceError(ex.ToString());
+                MessageBox.Show(
+                    "Η εφαρμογή δεν μπορεί να συνεχίσει.\n\n" + ex.Message,
+                    "HermesPOS - Σφάλμα",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+                Environment.ExitCode = 1;
+            }
+        }
+
+        private static IHostBuilder CreateHostBuilder()
+        {
+            return Host.CreateDefaultBuilder()
+                .UseDefaultServiceProvider((context, options) =>
+                {
+                    options.ValidateScopes = true;
+                    options.ValidateOnBuild = true;
+                })
+                .ConfigureServices((context, services) =>
+                {
                     var conn = context.Configuration.GetConnectionString("DefaultConnection")
                                ?? throw new InvalidOperationException("Missing DefaultConnection");
 
@@ -54,40 +67,40 @@ namespace HermesPOS
                         ServiceLifetime.Scoped);
                     // 🔹 Προσθήκη των Repositories
                     services.AddScoped<IProductRepository, ProductRepository>();
-					services.AddScoped<ICategoryRepository, CategoryRepository>();
-					services.AddScoped<ISupplierRepository, SupplierRepository>();
-					services.AddScoped<ISaleRepository, SaleRepository>();
+                    services.AddScoped<ICategoryRepository, CategoryRepository>();
+                    services.AddScoped<ISupplierRepository, SupplierRepository>();
+                    services.AddScoped<ISaleRepository, SaleRepository>();
                     services.AddScoped<IStockReceptionRepository, StockReceptionRepository>();
                     services.AddScoped<IUnitOfWork, UnitOfWork>();
 
                     // 🔹 Προσθήκη των ViewModels
                     services.AddTransient<MainViewModel>();
-					services.AddTransient<LowStockProductsViewModel>();
-					services.AddTransient<ReceiveStockViewModel>();
-					services.AddTransient<AddProductViewModel>();
-					services.AddTransient<AdminPanelViewModel>();
-					services.AddTransient<EditProductViewModel>();
-					services.AddTransient<EditCategoryOrSupplierViewModel>();
-					services.AddTransient<BestsellerViewModel>();
-					services.AddTransient<SalesReportViewModel>();
-					services.AddTransient<EditSaleViewModel>();
+                    services.AddTransient<LowStockProductsViewModel>();
+                    services.AddTransient<ReceiveStockViewModel>();
+                    services.AddTransient<AddProductViewModel>();
+                    services.AddTransient<AdminPanelViewModel>();
+                    services.AddTransient<EditProductViewModel>();
+                    services.AddTransient<EditCategoryOrSupplierViewModel>();
+                    services.AddTransient<BestsellerViewModel>();
+                    services.AddTransient<SalesReportViewModel>();
+                    services.AddTransient<EditSaleViewModel>();
                     services.AddTransient<QrReceptionViewModel>();
                     services.AddTransient<MassPriceUpdateViewModel>();
 
                     // 🔹 Προσθήκη των Views
-                    services.AddScoped<MainWindow>();
-					services.AddScoped<LowStockProductsTab>();
-					services.AddScoped<ReceiveStockTab>();
-					services.AddScoped<AddProductView>();
-					services.AddScoped<AdminLoginWindow>();
-					services.AddScoped<AdminPanelWindow>();
-					services.AddScoped<LoginWindow>();
-					services.AddScoped<EditProductWindow>();
-					services.AddScoped<EditCategoryOrSupplierView>();
-					services.AddScoped< EditSaleWindow>();
-                    services.AddScoped<MassPriceUpdateView>();
+                    services.AddTransient<MainWindow>();
+                    services.AddTransient<LowStockProductsTab>();
+                    services.AddTransient<ReceiveStockTab>();
+                    services.AddTransient<AddProductView>();
+                    services.AddTransient<AdminLoginWindow>();
+                    services.AddTransient<AdminPanelWindow>();
+                    services.AddTransient<LoginWindow>();
+                    services.AddTransient<EditProductWindow>();
+                    services.AddTransient<EditCategoryOrSupplierView>();
+                    services.AddTransient<EditSaleWindow>();
+                    services.AddTransient<MassPriceUpdateView>();
                     services.AddHttpClient<IStockReceptionService, StockReceptionService>();
                 });
-		}	
-	}
+        }
+    }
 }

@@ -494,53 +494,115 @@ Background="Black"
                     </Grid.RowDefinitions>
 
                     <!-- 🔹 Φίλτρα -->
-                    <StackPanel Orientation="Horizontal" Margin="10" HorizontalAlignment="Center">
-                        <TextBlock Text="Από:" VerticalAlignment="Center" Margin="5"/>
-                        <DatePicker SelectedDate="{Binding SalesReportViewModel.FromDate}" Width="120"/>
+                    <StackPanel Orientation="Horizontal"
+                    Margin="10"
+                    HorizontalAlignment="Center">
 
-                        <TextBlock Text="Έως:" VerticalAlignment="Center" Margin="5"/>
-                        <DatePicker SelectedDate="{Binding SalesReportViewModel.ToDate}" Width="120"/>
+                        <TextBlock Text="Από:"
+                       VerticalAlignment="Center"
+                       Margin="5"/>
 
-                        <Button Content="Φόρτωση" Command="{Binding SalesReportViewModel.LoadSalesCommand}" Margin="10,0,0,0" Width="100"/>
+                        <DatePicker SelectedDate="{Binding SalesReportViewModel.FromDate}"
+                        Width="120"/>
+
+                        <TextBlock Text="Έως:"
+                       VerticalAlignment="Center"
+                       Margin="5"/>
+
+                        <DatePicker SelectedDate="{Binding SalesReportViewModel.ToDate}"
+                        Width="120"/>
+
+                        <!-- 🔍 Αναζήτηση πελάτη -->
+                        <TextBlock Text="Πελάτης:"
+                       VerticalAlignment="Center"
+                       Margin="15,0,5,0"/>
+
+                        <TextBox Text="{Binding SalesReportViewModel.SearchComments,
+                            UpdateSourceTrigger=PropertyChanged}"
+                     Width="220"
+                     VerticalContentAlignment="Center"/>
+
+                        <Button Content="Φόρτωση"
+                    Command="{Binding SalesReportViewModel.LoadSalesCommand}"
+                    Margin="10,0,0,0"
+                    Width="100"/>
+
                     </StackPanel>
 
                     <!-- 🔹 Πίνακας Αποτελεσμάτων -->
                     <DataGrid Grid.Row="1"
-          ItemsSource="{Binding SalesReportViewModel.Sales}"
-          SelectedItem="{Binding SalesReportViewModel.SelectedSale, Mode=TwoWay}"
-          AutoGenerateColumns="False"
-          Margin="10"
-          IsReadOnly="True">
+                  ItemsSource="{Binding SalesReportViewModel.Sales}"
+                  SelectedItem="{Binding SalesReportViewModel.SelectedSale, Mode=TwoWay}"
+                  AutoGenerateColumns="False"
+                  Margin="10"
+                  IsReadOnly="True">
+
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="🕓 Ημερομηνία" Binding="{Binding SaleDate, StringFormat=dd/MM/yyyy HH:mm}" Width="*" />
-                            <DataGridTextColumn Header="📦 Προϊόντα" Binding="{Binding Items.Count}" Width="100" />
-                            <DataGridTextColumn Header="💶 Σύνολο" Binding="{Binding TotalAmount, StringFormat=€0.00}" Width="150" />
+
+                            <DataGridTextColumn
+                    Header="🕓 Ημερομηνία"
+                    Binding="{Binding SaleDate, StringFormat=dd/MM/yyyy HH:mm}"
+                    Width="*"/>
+
+                            <DataGridTextColumn
+                    Header="📦 Προϊόντα"
+                    Binding="{Binding Items.Count}"
+                    Width="100"/>
+
+                            <DataGridTextColumn
+                    Header="💶 Σύνολο"
+                    Binding="{Binding TotalAmount, StringFormat=€0.00}"
+                    Width="150"/>
+
+                            <!-- 🔹 Σχόλια συνολικής πώλησης -->
+                            <DataGridTextColumn
+                    Header="Σχόλια"
+                    Binding="{Binding Comments}"
+                    Width="2*"
+                    IsReadOnly="True"/>
 
                             <!-- 🔘 Κουμπιά επεξεργασίας & διαγραφής -->
-                            <DataGridTemplateColumn Header="Ενέργειες" Width="180">
+                            <DataGridTemplateColumn Header="Ενέργειες"
+                                        Width="180">
+
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
-                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                                            <Button Content="✏️" Width="40" Margin="2"
-                                ToolTip="Επεξεργασία"
-                                Command="{Binding DataContext.SalesReportViewModel.EditSaleCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                CommandParameter="{Binding}" />
-                                            <Button Content="🗑️" Width="40" Margin="2"
-                                ToolTip="Διαγραφή"
-                                Command="{Binding DataContext.SalesReportViewModel.DeleteSaleCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                CommandParameter="{Binding}" />
+
+                                        <StackPanel Orientation="Horizontal"
+                                        HorizontalAlignment="Center">
+
+                                            <Button Content="✏️"
+                                        Width="40"
+                                        Margin="2"
+                                        ToolTip="Επεξεργασία"
+                                        Command="{Binding DataContext.SalesReportViewModel.EditSaleCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                        CommandParameter="{Binding}"/>
+
+                                            <Button Content="🗑️"
+                                        Width="40"
+                                        Margin="2"
+                                        ToolTip="Διαγραφή"
+                                        Command="{Binding DataContext.SalesReportViewModel.DeleteSaleCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                        CommandParameter="{Binding}"/>
+
                                         </StackPanel>
+
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
+
                             </DataGridTemplateColumn>
+
                         </DataGrid.Columns>
                     </DataGrid>
 
                     <!-- 🔹 Σύνολο κάτω από τον πίνακα -->
                     <TextBlock Grid.Row="2"
-                        Text="{Binding SalesReportViewModel.TotalAmount, StringFormat=Σύνολο: €{0:0.00}}"
-                        FontWeight="Bold" FontSize="14"
-                        HorizontalAlignment="Right" Margin="10"/>
+                   Text="{Binding SalesReportViewModel.TotalAmount, StringFormat=Σύνολο: €{0:0.00}}"
+                   FontWeight="Bold"
+                   FontSize="14"
+                   HorizontalAlignment="Right"
+                   Margin="10"/>
+
                 </Grid>
             </TabItem>
 

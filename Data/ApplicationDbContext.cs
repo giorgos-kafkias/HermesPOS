@@ -45,11 +45,11 @@ namespace HermesPOS.Data
 				.HasForeignKey(si => si.SaleId)
 				.OnDelete(DeleteBehavior.Cascade);
 
-			modelBuilder.Entity<SaleItem>()
-				.HasOne(si => si.Product)
-                .WithMany(p => p.SaleItems)        // 👈 σύνδεση με τη συλλογή στο Product
-				.HasForeignKey(si => si.ProductId)
-				.OnDelete(DeleteBehavior.Cascade); // 👈 ενεργοποίηση cascade
+            modelBuilder.Entity<SaleItem>()
+                .HasOne(si => si.Product)
+                .WithMany(p => p.SaleItems)
+                .HasForeignKey(si => si.ProductId)
+                .OnDelete(DeleteBehavior.Restrict);
 
             modelBuilder.Entity<Product>()
 				.Property(p => p.IsActive)
@@ -63,6 +63,11 @@ namespace HermesPOS.Data
             modelBuilder.Entity<Sale>()
                 .Property(s => s.TotalAmount)
                 .HasPrecision(18, 2);
+
+            // Index για γρήγορη αναζήτηση πωλήσεων
+            // βάσει ημερομηνίας
+            modelBuilder.Entity<Sale>()
+                .HasIndex(s => s.SaleDate);
 
             modelBuilder.Entity<SaleItem>()
                 .Property(i => i.Price)

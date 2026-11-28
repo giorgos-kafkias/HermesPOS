@@ -1,4 +1,5 @@
-﻿using System.Collections.ObjectModel;
+﻿using Microsoft.Extensions.DependencyInjection;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Threading.Tasks;
 using System.Windows.Input;
@@ -8,9 +9,9 @@ using System.Diagnostics;
 
 namespace HermesPOS.ViewModels
 {
-	public class LowStockProductsViewModel : INotifyPropertyChanged
-	{
-		private readonly IUnitOfWork _unitOfWork;
+    public class LowStockProductsViewModel : INotifyPropertyChanged
+    {
+        private readonly IServiceScopeFactory _scopeFactory;
 
         private string _searchText;
         public string SearchText
@@ -29,57 +30,52 @@ namespace HermesPOS.ViewModels
         private List<Product> _lowStockProducts = new();
         public ICommand ExportToExcelCommand { get; } // Εντολή για εξαγωγή σε Excel
 
-		public LowStockProductsViewModel(IUnitOfWork unitOfWork)
-		{
-			_unitOfWork = unitOfWork;
-			ExportToExcelCommand = new RelayCommand(ExportToExcel);
-			_ = LoadLowStockProducts(); // ✅ Fire and forget, χωρίς warning
-		}
+        public LowStockProductsViewModel(IServiceScopeFactory scopeFactory)
+        {
+            _scopeFactory = scopeFactory;
+            ExportToExcelCommand = new RelayCommand(ExportToExcel);
+            _ = LoadLowStockProducts(); // ✅ Fire and forget, χωρίς warning
+        }
 
 
-		private async Task LoadLowStockProducts()
-		{
-			var products = await _unitOfWork.Products.GetAllAsync(p => p.Stock <= 5, "Supplier,Category");
+        private async Task LoadLowStockProducts()
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var products = await uow.Products.GetAllAsync(p => p.Stock <= 5, "Supplier,Category");
 
-			if (products == null || !products.Any())
-			{
-				Console.WriteLine(" Δεν βρέθηκαν προϊόντα με χαμηλό απόθεμα!");
-				return;
-			}
-
-			//  Εκτελούμε αλλαγές στο UI Thread
-			System.Windows.Application.Current.Dispatcher.Invoke(() =>
-			{
-				var sortedProducts = products
-					.OrderBy(p => p.Supplier?.Name ?? "Χωρίς Προμηθευτή")
-					.ThenBy(p => p.Name)
-					.ToList();
+            //  Εκτελούμε αλλαγές στο UI Thread
+            System.Windows.Application.Current.Dispatcher.Invoke(() =>
+            {
+                var sortedProducts = products
+                    .OrderBy(p => p.Supplier?.Name ?? "Χωρίς Προμηθευτή")
+                    .ThenBy(p => p.Name)
+                    .ToList();
 
                 _lowStockProducts = sortedProducts;
 
                 ApplyProductFilter();
             });
-		}
+        }
 
-		private void ExportToExcel()
-		{
-			try
-			{
-				// Χρησιμοποιούμε fileName
-				string fileName = "LowStockProducts.xlsx";
+        private void ExportToExcel()
+        {
+            try
+            {
+                // Χρησιμοποιούμε fileName
+                string fileName = "LowStockProducts.xlsx";
 
                 ExcelExportHelper.ExportToExcel(FilteredProducts, fileName);
             }
-			catch (Exception ex)
-			{
-				Console.WriteLine($" Σφάλμα κατά την εξαγωγή: {ex.Message}");
-			}
-		}
-		public async Task OnTabSelected()
-		{
-            if (_lowStockProducts.Count == 0)
-                await LoadLowStockProducts();
-		}
+            catch (Exception ex)
+            {
+                Console.WriteLine($" Σφάλμα κατά την εξαγωγή: {ex.Message}");
+            }
+        }
+        public async Task OnTabSelected()
+        {
+            await LoadLowStockProducts();
+        }
         private void ApplyProductFilter()
         {
             FilteredProducts.Clear();
@@ -87,7 +83,7 @@ namespace HermesPOS.ViewModels
             var term = (SearchText ?? "").Trim();
 
             var filtered = string.IsNullOrWhiteSpace(term)
-				? _lowStockProducts
+                ? _lowStockProducts
                : _lowStockProducts.Where(p =>
                     (!string.IsNullOrWhiteSpace(p.Name) &&
                      p.Name.Contains(term, StringComparison.OrdinalIgnoreCase))
@@ -108,9 +104,9 @@ namespace HermesPOS.ViewModels
             }
         }
         public event PropertyChangedEventHandler PropertyChanged;
-		protected void OnPropertyChanged(string propertyName)
-		{
-			PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
-		}
-	}
+        protected void OnPropertyChanged(string propertyName)
+        {
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+        }
+    }
 }
