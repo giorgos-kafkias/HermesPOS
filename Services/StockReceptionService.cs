@@ -3,6 +3,8 @@ using HermesPOS.Data.Repositories;
 using HermesPOS.Models;
 using HtmlAgilityPack;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using System.Data;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -21,15 +23,13 @@ namespace HermesPOS.Services
 {
     public class StockReceptionService : IStockReceptionService
     {
-        private readonly ApplicationDbContext _db;
+        private readonly IServiceScopeFactory _scopeFactory;
         private readonly HttpClient _http;
-        private readonly IUnitOfWork _uow;
 
-        public StockReceptionService(ApplicationDbContext db, HttpClient http, IUnitOfWork uow)
+        public StockReceptionService(IServiceScopeFactory scopeFactory, HttpClient http)
         {
-            _db = db;
+            _scopeFactory = scopeFactory;
             _http = http;
-            _uow = uow;
         }
 
         public async Task<bool> ProductExistsByBarcodeAsync(string barcode)
@@ -37,6 +37,8 @@ namespace HermesPOS.Services
             if (string.IsNullOrWhiteSpace(barcode))
                 return false;
 
+            using var scope = _scopeFactory.CreateScope();
+            var _db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             var normalizedBarcode = barcode.Trim();
 
             return await _db.Products
@@ -44,38 +46,27 @@ namespace HermesPOS.Services
         }
         public async Task<(bool ok, string message)> PostReceptionAsync(int receptionId)
         {
-            var rec = await _db.StockReceptions
-                .AsTracking()
-                .Include(r => r.Items)
-                .SingleOrDefaultAsync(r => r.Id == receptionId);
-
-            if (rec == null) return (false, "Η παραλαβή δεν βρέθηκε.");
-            if (rec.Status != ReceptionStatus.Draft) return (false, "Η παραλαβή δεν είναι Draft.");
-
-            var supplierExists = await _db.Suppliers.AnyAsync(s => s.Id == rec.SupplierId);
-            if (!supplierExists) return (false, $"Ο προμηθευτής με Id={rec.SupplierId} δεν υπάρχει.");
-
-            if (rec.Items.Any(i => string.IsNullOrWhiteSpace(i.Barcode)))
-                return (false, "Υπάρχουν γραμμές χωρίς barcode.");
-
-            var bcs = rec.Items.Select(i => i.Barcode!.Trim()).Distinct().ToList();
-            var products = await _db.Products.Where(p => bcs.Contains(p.Barcode)).ToListAsync();
-            var missing = bcs.Except(products.Select(p => p.Barcode)).ToList();
-            if (missing.Any())
-                return (false, "Δεν βρέθηκαν προϊόντα για: " + string.Join(", ", missing));
-
-            var prodByBarcode = products.ToDictionary(p => p.Barcode, p => p);
-
-            await using var tx = await _db.Database.BeginTransactionAsync();
             try
             {
+                using var scope = _scopeFactory.CreateScope();
+                var _db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+                await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+                var rec = await _db.StockReceptions.Include(r => r.Items).SingleOrDefaultAsync(r => r.Id == receptionId);
+                if (rec == null || rec.Status != ReceptionStatus.Draft) return (false, "Η παραλαβή δεν υπάρχει ή έχει ήδη ολοκληρωθεί.");
+                if (!await _db.Suppliers.AnyAsync(x => x.Id == rec.SupplierId)) return (false, "Δεν υπάρχει ο προμηθευτής.");
+                if (!rec.Items.Any() || rec.Items.Any(i => string.IsNullOrWhiteSpace(i.Barcode) || i.Quantity <= 0 || i.Quantity != decimal.Truncate(i.Quantity)))
+                    return (false, "Κενή παραλαβή ή μη έγκυρα barcode/ποσότητες.");
+                var bcs = rec.Items.Select(i => i.Barcode!.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                var products = await _db.Products.Where(p => bcs.Contains(p.Barcode)).ToListAsync();
+                var prodByBarcode = products.ToDictionary(p => p.Barcode, StringComparer.OrdinalIgnoreCase);
+                if (bcs.Any(b => !prodByBarcode.ContainsKey(b))) return (false, "Υπάρχουν άγνωστα barcode.");
                 // α) ενημέρωση αποθέματος
-                foreach (var g in rec.Items.GroupBy(i => prodByBarcode[i.Barcode!].Id))
+                foreach (var g in rec.Items.GroupBy(i => prodByBarcode[i.Barcode!.Trim()].Id))
                 {
                     var pid = g.Key;
-                    var qty = (int)Math.Round(g.Sum(x => x.Quantity), MidpointRounding.AwayFromZero);
+                    var qty = checked((int)g.Sum(x => (decimal)x.Quantity));
                     var prod = products.First(p => p.Id == pid);
-                    prod.Stock += qty;
+                    prod.Stock = checked(prod.Stock + qty);
                 }
 
                 // β) SupplierProductMap χωρίς διπλές εγγραφές
@@ -89,10 +80,10 @@ namespace HermesPOS.Services
 
                 foreach (var item in rec.Items)
                 {
-                    var product = prodByBarcode[item.Barcode!];
+                    var product = prodByBarcode[item.Barcode!.Trim()];
                     var codeKey = Norm(item.SupplierCode);
-                    if (codeKey.Length == 0) continue;
                     item.ProductId = product.Id;
+                    if (codeKey.Length == 0) continue;
 
                     var tuple = (codeKey, product.Id);
                     if (existing.Add(tuple))
@@ -116,13 +107,19 @@ namespace HermesPOS.Services
             }
             catch (Exception ex)
             {
-                await tx.RollbackAsync();
                 return (false, "Σφάλμα στο Post: " + ex.GetBaseException().Message);
             }
         }
 
         public async Task<(bool ok, string message, List<StockReceptionItem> items, int? supplierId, string? mark)>
             FetchFromQrUrlAsync(string qrUrl)
+        {
+            try { return await FetchFromQrCoreAsync(qrUrl); }
+            catch (Exception ex) { return (false, "Αποτυχία ανάγνωσης παραστατικού: " + ex.GetBaseException().Message, new List<StockReceptionItem>(), null, null); }
+        }
+
+        private async Task<(bool ok, string message, List<StockReceptionItem> items, int? supplierId, string? mark)>
+            FetchFromQrCoreAsync(string qrUrl)
         {
             var items = new List<StockReceptionItem>();
             int? supplierId = null;
@@ -131,6 +128,11 @@ namespace HermesPOS.Services
             var token = (qrUrl ?? "").Trim();
             if (string.IsNullOrWhiteSpace(token))
                 return (false, "Δώσε URL ή token από το QR.", items, null, null);
+
+            if (Uri.TryCreate(token, UriKind.Absolute, out var impactUri) &&
+                impactUri.Scheme == Uri.UriSchemeHttps &&
+                impactUri.Host.Equals("einvoice.impact.gr", StringComparison.OrdinalIgnoreCase))
+                return await FetchFromImpactAsync(impactUri);
 
             // 👉 ΝΕΟ: SBZ
             if (qrUrl.Contains("api.sbz.gr", StringComparison.OrdinalIgnoreCase))
@@ -161,9 +163,9 @@ namespace HermesPOS.Services
                 : $"https://mydatapi.aade.gr/myDATA/TimologioQR/QRInfo?q={Uri.EscapeDataString(token)}";
 
             // HTTP fetch
-            var req = new HttpRequestMessage(HttpMethod.Get, url);
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
             req.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
-            var resp = await _http.SendAsync(req);
+            using var resp = await _http.SendAsync(req);
             if (!resp.IsSuccessStatusCode)
                 return (false, $"HTTP {(int)resp.StatusCode}: δεν μπόρεσα να διαβάσω τη σελίδα της ΑΑΔΕ.", items, null, null);
 
@@ -260,21 +262,22 @@ namespace HermesPOS.Services
             if (idxPerigrafi < 0 || idxPosotita < 0)
                 return (false, "Δεν μπόρεσα να εντοπίσω τις στήλες Περιγραφή/Ποσότητα.", items, supplierId, mark);
 
-            var dataRows = table.SelectNodes(".//tbody/tr[position()>1]") ??
-                           table.SelectNodes(".//tr[td][position()>1]") ??
+            var dataRows = table.SelectNodes(".//tr[td and not(th)]") ??
                            new HtmlNodeCollection(null);
 
             foreach (var tr in dataRows)
             {
                 var tds = tr.SelectNodes("./td")?.ToList();
-                if (tds == null || tds.Count == 0) continue;
+                if (tds == null || tds.Count == 0 || tr == headerCells.FirstOrDefault()?.ParentNode) continue;
 
                 string descr = SafeText(tds, idxPerigrafi);
                 string qtyTxt = SafeText(tds, idxPosotita);
                 string supplierCode = idxKodikos >= 0 ? SafeText(tds, idxKodikos) : "";
 
                 if (string.IsNullOrWhiteSpace(descr)) continue;
-                if (!TryParseDecimal(qtyTxt, out var qty)) qty = 1;
+                if (NormalizeGreek(descr).StartsWith("ΣΥΝΟΛ")) continue;
+                if (!TryParseDecimal(qtyTxt, out var qty) || qty <= 0 || qty > int.MaxValue || qty != decimal.Truncate(qty))
+                    return (false, "Μη έγκυρη ποσότητα για: " + descr, new List<StockReceptionItem>(), supplierId, mark);
 
                 items.Add(new StockReceptionItem
                 {
@@ -291,6 +294,69 @@ namespace HermesPOS.Services
             return (true, $"MARK: {mark}", items, supplierId, mark);
         }
         private async Task<(bool ok, string message, List<StockReceptionItem> items, int? supplierId, string? mark)>
+            FetchFromImpactAsync(Uri uri)
+        {
+            var items = new List<StockReceptionItem>();
+            try
+            {
+                // Force Greek labels, retaining the original access parameters.
+                var builder = new UriBuilder(uri);
+                var query = builder.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
+                    .Where(x => !x.StartsWith("lang=", StringComparison.OrdinalIgnoreCase)).ToList();
+                query.Add("lang=el");
+                builder.Query = string.Join("&", query);
+                using var req = new HttpRequestMessage(HttpMethod.Get, builder.Uri);
+                req.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+                using var resp = await _http.SendAsync(req);
+                if (!resp.IsSuccessStatusCode)
+                    return (false, $"IMPACT: HTTP {(int)resp.StatusCode}", items, null, null);
+                var doc = new HtmlDocument();
+                doc.LoadHtml(await resp.Content.ReadAsStringAsync());
+
+                // Separate text nodes so adjacent HTML labels and values never merge.
+                var nodes = doc.DocumentNode.SelectNodes("//text()[not(ancestor::script) and not(ancestor::style)]");
+                var text = string.Join(" ", (nodes ?? new HtmlNodeCollection(null))
+                    .Select(n => HtmlEntity.DeEntitize(n.InnerText).Replace('\u00A0', ' ')));
+                text = Regex.Replace(text, @"\s+", " ").Trim();
+                var markMatch = Regex.Match(text, @"Μοναδικός\s+Αριθμός\s+Καταχώρησης\s+Παραστατικού\s*[:|]?\s*(\d{8,20})", RegexOptions.IgnoreCase);
+                if (!markMatch.Success)
+                    return (false, "IMPACT: Δεν βρέθηκε το MARK.", items, null, null);
+                var mark = markMatch.Groups[1].Value;
+                var starts = Regex.Matches(text, @"ΑΑ\s+Γραμμής\s*[:|]?\s*(\d+)\b", RegexOptions.IgnoreCase);
+                var seen = new Dictionary<int, StockReceptionItem>();
+                for (int i = 0; i < starts.Count; i++)
+                {
+                    var start = starts[i];
+                    int end = i + 1 < starts.Count ? starts[i + 1].Index : text.Length;
+                    var block = text.Substring(start.Index, end - start.Index);
+                    var row = Regex.Match(block,
+                        @"Κωδικός\s+Είδους\s*[:|]?\s*(?<code>.*?)\s+Περιγραφή\s+Είδους\s*[:|]?\s*(?<descr>.*?)\s+Ποσότητα\s*[:|]?\s*(?<qty>[0-9.,]+)\s+Είδος\s+Ποσότητας\b",
+                        RegexOptions.IgnoreCase);
+                    if (!int.TryParse(start.Groups[1].Value, out var number) || number <= 0 || !row.Success ||
+                        !decimal.TryParse(row.Groups["qty"].Value, NumberStyles.AllowDecimalPoint | NumberStyles.AllowThousands,
+                            CultureInfo.GetCultureInfo("el-GR"), out var qty) || qty <= 0 || qty > int.MaxValue || qty != decimal.Truncate(qty) ||
+                        string.IsNullOrWhiteSpace(row.Groups["code"].Value) || string.IsNullOrWhiteSpace(row.Groups["descr"].Value))
+                        return (false, $"IMPACT: Μη έγκυρη γραμμή {start.Groups[1].Value}. Δεν εισήχθησαν προϊόντα.", new List<StockReceptionItem>(), null, mark);
+                    var item = new StockReceptionItem { SupplierCode = row.Groups["code"].Value.Trim(), Description = row.Groups["descr"].Value.Trim(), Quantity = (int)qty, Barcode = null };
+                    if (seen.TryGetValue(number, out var previous))
+                    {
+                        if (previous.SupplierCode != item.SupplierCode || previous.Description != item.Description || previous.Quantity != item.Quantity)
+                            return (false, "IMPACT: Αντικρουόμενες γραμμές παραστατικού.", new List<StockReceptionItem>(), null, mark);
+                    }
+                    else seen.Add(number, item);
+                }
+                if (seen.Count == 0 || !seen.Keys.OrderBy(x => x).SequenceEqual(Enumerable.Range(1, seen.Count)))
+                    return (false, "IMPACT: Δεν βρέθηκαν συνεχόμενες γραμμές ειδών.", items, null, mark);
+                items = seen.OrderBy(x => x.Key).Select(x => x.Value).ToList();
+                return (true, $"IMPACT: {items.Count} γραμμές | MARK: {mark}", items, null, mark);
+            }
+            catch (Exception ex)
+            {
+                return (false, "IMPACT: " + ex.GetBaseException().Message, new List<StockReceptionItem>(), null, null);
+            }
+        }
+
+        private async Task<(bool ok, string message, List<StockReceptionItem> items, int? supplierId, string? mark)>
             FetchFromSbzAsync(string url)
         {
             var items = new List<StockReceptionItem>();
@@ -298,9 +364,9 @@ namespace HermesPOS.Services
             string? mark = null;
 
             // 1) Φέρε τη σελίδα SBZ
-            var req = new HttpRequestMessage(HttpMethod.Get, url);
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
             req.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
-            var resp = await _http.SendAsync(req);
+            using var resp = await _http.SendAsync(req);
 
             if (!resp.IsSuccessStatusCode)
                 return (false, $"HTTP {(int)resp.StatusCode}: δεν μπόρεσα να διαβάσω τη σελίδα SBZ.", items, supplierId, mark);
@@ -388,8 +454,9 @@ namespace HermesPOS.Services
                 if (string.IsNullOrWhiteSpace(descr))
                     continue;
 
-                if (!TryParseDecimal(qtyTxt, out var qty))
-                    qty = 1;
+                if (NormalizeGreek(descr).StartsWith("ΣΥΝΟΛ") || NormalizeGreek(descr) == "ΠΕΡΙΓΡΑΦΗ") continue;
+                if (!TryParseDecimal(qtyTxt, out var qty) || qty <= 0 || qty > int.MaxValue || qty != decimal.Truncate(qty))
+                    return (false, "SBZ: Μη έγκυρη ποσότητα για: " + descr, new List<StockReceptionItem>(), supplierId, mark);
 
                 items.Add(new StockReceptionItem
                 {
@@ -411,6 +478,8 @@ namespace HermesPOS.Services
         {
             if (supplierId <= 0 || items == null) return 0;
 
+            using var scope = _scopeFactory.CreateScope();
+            var _db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             var list = items.ToList();
             int filled = 0;
 
@@ -475,6 +544,8 @@ namespace HermesPOS.Services
             var result = new List<(StockReceptionItem, string, string)>();
             if (supplierId <= 0 || items == null) return result;
 
+            using var scope = _scopeFactory.CreateScope();
+            var _db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             var list = items.Where(i => string.IsNullOrWhiteSpace(i.Barcode)).ToList();
             if (list.Count == 0) return result;
 
@@ -514,14 +585,24 @@ namespace HermesPOS.Services
         {
             var items = new List<StockReceptionItem>();
 
-            // 🔹 1️⃣ Καρφωμένο URL για το PDF
-            var pdfUrl = "https://e-invoicing.gr/api/DownloadPDFFile?contentType=PDF&id=EB5D690D8B25CCE683621EAF3DB01B5EBD0B491D&source=A&hashToken=15aa518c";
-
-            // 🔹 2️⃣ Καρφωμένο viewer URL (ο referrer)
-            var viewerUrl = "https://e-invoicing.gr/edocuments/ViewInvoice?ct=PDF&id=EB5D690D8B25CCE683621EAF3DB01B5EBD0B491D&s=A&h=15aa518c";
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != "https" || !uri.Host.Equals("e-invoicing.gr", StringComparison.OrdinalIgnoreCase))
+                return (false, "Μη έγκυρο URL e-invoicing.gr.", items, null, null);
+            var args = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var part in uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var pair = part.Split('=', 2);
+                if (pair.Length == 2) args[Uri.UnescapeDataString(pair[0])] = Uri.UnescapeDataString(pair[1]);
+            }
+            string Arg(string a, string b) => args.TryGetValue(a, out var v) ? v : args.TryGetValue(b, out v) ? v : "";
+            var id = Arg("id", "id"); var source = Arg("s", "source"); var hash = Arg("h", "hashToken");
+            if (new[] { id, source, hash }.Any(string.IsNullOrWhiteSpace))
+                return (false, "Λείπουν στοιχεία id/source/hashToken από το QR.", items, null, null);
+            string E(string v) => Uri.EscapeDataString(v);
+            var pdfUrl = $"https://e-invoicing.gr/api/DownloadPDFFile?contentType=PDF&id={E(id)}&source={E(source)}&hashToken={E(hash)}";
+            var viewerUrl = $"https://e-invoicing.gr/edocuments/ViewInvoice?ct=PDF&id={E(id)}&s={E(source)}&h={E(hash)}";
 
             // 🔹 3️⃣ Δημιουργία request
-            var pdfReq = new HttpRequestMessage(HttpMethod.Get, pdfUrl);
+            using var pdfReq = new HttpRequestMessage(HttpMethod.Get, pdfUrl);
             pdfReq.Headers.TryAddWithoutValidation("User-Agent",
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127 Safari/537.36");
             pdfReq.Headers.TryAddWithoutValidation("Accept",
@@ -530,7 +611,7 @@ namespace HermesPOS.Services
             // 🔹 4️⃣ Το σημαντικό: referrer = viewer URL
             pdfReq.Headers.Referrer = new Uri(viewerUrl);
 
-            var pdfResp = await _http.SendAsync(pdfReq);
+            using var pdfResp = await _http.SendAsync(pdfReq);
             if (!pdfResp.IsSuccessStatusCode)
                 return (false, $"HTTP {(int)pdfResp.StatusCode}: Το PDF δεν ήταν προσβάσιμο.", items, null, null);
 
@@ -578,7 +659,12 @@ namespace HermesPOS.Services
                 var itemsPos = ParseByPositions(pdf);
                 var itemsLines = ParseByLines(pdf);
 
-                var merged = MergeItems(itemsPos, itemsLines);
+                // Do not merge two representations of the same invoice.
+                var merged = itemsPos.Count > 0 ? itemsPos : itemsLines;
+                if (itemsPos.Count > 0 && itemsLines.Count > 0 &&
+                    !itemsPos.GroupBy(x => (Norm(x.SupplierCode), x.Quantity)).ToDictionary(g => g.Key, g => g.Count())
+                        .OrderBy(x => x.Key).SequenceEqual(itemsLines.GroupBy(x => (Norm(x.SupplierCode), x.Quantity)).ToDictionary(g => g.Key, g => g.Count()).OrderBy(x => x.Key)))
+                    return (false, "Οι δύο αναγνώσεις PDF διαφωνούν. Απαιτείται έλεγχος του παραστατικού.", empty, null, null);
 
                 if (merged.Count == 0)
                     return (false, "Το PDF διαβάστηκε αλλά δεν βρέθηκαν γραμμές με (Περιγραφή, Ποσότητα).", empty, null, null);
@@ -587,32 +673,10 @@ namespace HermesPOS.Services
             }
             finally
             {
+                pdf.Dispose();
                 ms.Dispose();
             }
         }
-        private static List<StockReceptionItem> MergeItems(
-             List<StockReceptionItem> a,
-             List<StockReceptionItem> b)
-        {
-            var result = new List<StockReceptionItem>();
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            void addRange(List<StockReceptionItem> src)
-            {
-                foreach (var it in src)
-                {
-                    var key = (it.SupplierCode ?? "") + "§" + (it.Description ?? "");
-                    if (seen.Add(key))
-                        result.Add(it);
-                }
-            }
-
-            addRange(a);
-            addRange(b);
-
-            return result;
-        }
-
         private List<StockReceptionItem> ParseByPositions(PdfDocument pdf)
         {
             const double yTol = 2.9;
@@ -708,7 +772,7 @@ namespace HermesPOS.Services
                 var qtyText = GetCol(colQty);
                 qtyText = Regex.Replace(qtyText, @"\b(ΤΜΧ|TEM|PCS)\b", "", RegexOptions.IgnoreCase).Trim();
                 if (!TryParseDecimal(qtyText, out var qty)) continue;
-                if (qty <= 0 || qty > 1_000_000) continue;
+                if (qty <= 0 || qty > 1_000_000 || qty != decimal.Truncate(qty)) continue;
                 int safeQty = (int)Math.Round(qty, MidpointRounding.AwayFromZero);
 
                 // 🔴 εδώ είναι η νέα διόρθωση
@@ -841,8 +905,8 @@ namespace HermesPOS.Services
         private static bool TryParseDecimal(string s, out decimal value)
         {
             s = (s ?? "").Trim();
-            return decimal.TryParse(s, NumberStyles.Any, new CultureInfo("el-GR"), out value) ||
-                   decimal.TryParse(s, NumberStyles.Any, CultureInfo.InvariantCulture, out value);
+            var culture = s.Contains(',') ? CultureInfo.GetCultureInfo("el-GR") : CultureInfo.InvariantCulture;
+            return decimal.TryParse(s, NumberStyles.AllowDecimalPoint | NumberStyles.AllowThousands | NumberStyles.AllowLeadingSign, culture, out value);
         }
     }
 }

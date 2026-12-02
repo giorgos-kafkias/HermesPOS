@@ -12,20 +12,20 @@ using System.Windows.Input;
 
 namespace HermesPOS.ViewModels
 {
-	public class AddProductViewModel : INotifyPropertyChanged
-	{
-		private readonly IUnitOfWork _unitOfWork;
+    public class AddProductViewModel : INotifyPropertyChanged
+    {
+        private readonly IUnitOfWork _unitOfWork;
 
-		private string _barcode;
-		public string Barcode
-		{
-			get => _barcode;
-			set
-			{
-				_barcode = value;
-				OnPropertyChanged(nameof(Barcode));
-			}
-		}
+        private string _barcode;
+        public string Barcode
+        {
+            get => _barcode;
+            set
+            {
+                _barcode = value;
+                OnPropertyChanged(nameof(Barcode));
+            }
+        }
 
         private string _priceText;
         public string PriceText
@@ -39,15 +39,15 @@ namespace HermesPOS.ViewModels
         }
 
         private string _wholesalePriceText;
-		public string WholesalePriceText
-		{
-			get => _wholesalePriceText;
-			set
-			{
-				_wholesalePriceText = value;
-				OnPropertyChanged(nameof(WholesalePriceText));
-			}
-		}
+        public string WholesalePriceText
+        {
+            get => _wholesalePriceText;
+            set
+            {
+                _wholesalePriceText = value;
+                OnPropertyChanged(nameof(WholesalePriceText));
+            }
+        }
 
         private string _name;
         public string Name
@@ -61,6 +61,8 @@ namespace HermesPOS.ViewModels
         }
         public decimal Price { get; private set; } // Η αριθμητική τιμή της τιμής του προϊόντος. Κρατάει την τελική τιμή που θα αποθηκευτεί στη βάση.
         private int _stock;
+        public decimal? InvoiceQuantity { get; private set; }
+        public bool IsInvoiceProduct => InvoiceQuantity.HasValue;
         public int Stock
         {
             get => _stock;
@@ -71,7 +73,7 @@ namespace HermesPOS.ViewModels
             }
         }
         public ObservableCollection<Category> Categories { get; set; }
-		public ObservableCollection<Supplier> Suppliers { get; set; }
+        public ObservableCollection<Supplier> Suppliers { get; set; }
         private Category _selectedCategory;
         public Category SelectedCategory
         {
@@ -94,15 +96,16 @@ namespace HermesPOS.ViewModels
         }
         public Action CloseAction { get; set; } // Ανάθεση αυτής της μεθόδου από το View
 
-		public ICommand SaveProductCommand { get; } // Εντολή για αποθήκευση
+        public ICommand SaveProductCommand { get; } // Εντολή για αποθήκευση
 
-        public AddProductViewModel(IUnitOfWork unitOfWork, string scannedBarcode = null, string productName = null, int? supplierId = null, int initialStock = 0)
+        public AddProductViewModel(IUnitOfWork unitOfWork, string scannedBarcode = null, string productName = null, int? supplierId = null, int initialStock = 0, decimal? invoiceQuantity = null)
         {
             _unitOfWork = unitOfWork;
 
             Barcode = scannedBarcode ?? "";
             Name = productName ?? "";
-            Stock = initialStock;
+            InvoiceQuantity = invoiceQuantity;
+            Stock = IsInvoiceProduct ? 0 : initialStock;
 
             Categories = new ObservableCollection<Category>();
             Suppliers = new ObservableCollection<Supplier>();
@@ -189,7 +192,7 @@ namespace HermesPOS.ViewModels
                 Barcode = Barcode,
                 Name = Name,
                 Price = Price,
-                Stock = Stock,
+                Stock = IsInvoiceProduct ? 0 : Stock,
                 CategoryId = SelectedCategory.Id,
                 SupplierId = SelectedSupplier.Id,
                 WholesalePrice = wholesalePrice
@@ -205,39 +208,39 @@ namespace HermesPOS.ViewModels
             CloseAction?.Invoke();
         }
         public static class AutoClosingMessageBox
-		{
-			[DllImport("user32.dll", CharSet = CharSet.Auto)]
-			private static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+        {
+            [DllImport("user32.dll", CharSet = CharSet.Auto)]
+            private static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
 
-			[DllImport("user32.dll", CharSet = CharSet.Auto)]
-			private static extern int SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+            [DllImport("user32.dll", CharSet = CharSet.Auto)]
+            private static extern int SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
 
-			private const uint WM_CLOSE = 0x0010;
+            private const uint WM_CLOSE = 0x0010;
 
-			public static void Show(string message, string title, int timeout = 1000) // ⏳ Κλείσιμο σε 2 δευτερόλεπτα
-			{
-				Task.Run(() =>
-				{
-					IntPtr msgBox = IntPtr.Zero;
-					do
-					{
-						msgBox = FindWindow(null, title); // 🔍 Αναζήτηση του MessageBox
-						Task.Delay(500).Wait(); //  Επανάληψη μέχρι να βρεθεί
-					}
-					while (msgBox == IntPtr.Zero);
+            public static void Show(string message, string title, int timeout = 1000) // ⏳ Κλείσιμο σε 2 δευτερόλεπτα
+            {
+                Task.Run(() =>
+                {
+                    IntPtr msgBox = IntPtr.Zero;
+                    do
+                    {
+                        msgBox = FindWindow(null, title); // 🔍 Αναζήτηση του MessageBox
+                        Task.Delay(500).Wait(); //  Επανάληψη μέχρι να βρεθεί
+                    }
+                    while (msgBox == IntPtr.Zero);
 
-					Task.Delay(timeout).Wait(); //  Αναμονή για το χρονικό όριο
-					SendMessage(msgBox, WM_CLOSE, IntPtr.Zero, IntPtr.Zero); // Κλείσιμο του MessageBox
-				});
+                    Task.Delay(timeout).Wait(); //  Αναμονή για το χρονικό όριο
+                    SendMessage(msgBox, WM_CLOSE, IntPtr.Zero, IntPtr.Zero); // Κλείσιμο του MessageBox
+                });
 
-				MessageBox.Show(message, title, MessageBoxButton.OK, MessageBoxImage.Information);
-			}
-		}
+                MessageBox.Show(message, title, MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+        }
 
-		public event PropertyChangedEventHandler PropertyChanged;
-		protected void OnPropertyChanged(string propertyName)
-		{
-			PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
-		}
-	}
+        public event PropertyChangedEventHandler PropertyChanged;
+        protected void OnPropertyChanged(string propertyName)
+        {
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+        }
+    }
 }

@@ -115,8 +115,7 @@ namespace HermesPOS.ViewModels
                 Suppliers.Clear();
                 foreach (var s in list) Suppliers.Add(s);
 
-                if (SupplierId <= 0 && Suppliers.Any())
-                    SupplierId = Suppliers.First().Id;
+                // Ο προμηθευτής επιλέγεται υποχρεωτικά από τον χρήστη.
             });
         }
 
@@ -134,29 +133,68 @@ namespace HermesPOS.ViewModels
             });
         }
 
+        private bool _importing;
+
         private async void ImportFromQr()
         {
-            _currentReceptionId = null;
-            _currentMark = null;
-            ((RelayCommand)PostReceptionCommand).RaiseCanExecuteChanged();
+            if (_importing) return;
+
+            if (!HasValidSupplier)
+            {
+                MessageBox.Show("Παρακαλώ επιλέξτε προμηθευτή πριν από την εισαγωγή του τιμολογίου.",
+                    "Απαιτείται προμηθευτής", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            _importing = true;
+            try
+            {
+                await ImportFromQrCoreAsync();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, "Εισαγωγή", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally { _importing = false; }
+        }
+
+        private async Task ImportFromQrCoreAsync()
+        {
+            var selectedSupplierId = SupplierId;
 
             var url = (QrUrl ?? "").Trim();
             var (ok, message, items, supplierId, mark) = await _receptionService.FetchFromQrUrlAsync(url);
             if (!ok) { MessageBox.Show(message, "Εισαγωγή", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
 
+            if (SupplierId != selectedSupplierId || !HasValidSupplier)
+            {
+                MessageBox.Show("Η επιλογή προμηθευτή άλλαξε. Επαναλάβετε την εισαγωγή.");
+                return;
+            }
+
             // ΧΡΗΣΗ του mark που ΕΠΕΣΤΡΕΨΕ το service (όχι από το message)
             if (!string.IsNullOrWhiteSpace(mark))
             {
                 var existing = await _unitOfWork.StockReceptions.GetByMarkAsync(mark);
+                if (SupplierId != selectedSupplierId || !HasValidSupplier)
+                {
+                    MessageBox.Show("Η επιλογή προμηθευτή άλλαξε. Επαναλάβετε την εισαγωγή.");
+                    return;
+                }
                 if (existing != null)
                 {
+                    if (existing.SupplierId != selectedSupplierId)
+                    {
+                        MessageBox.Show("Το τιμολόγιο έχει ήδη καταχωριστεί με διαφορετικό προμηθευτή.",
+                            "Προμηθευτής", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        return;
+                    }
                     _currentReceptionId = existing.Id;
                     _currentMark = existing.Mark;
 
                     Items.Clear();
                     foreach (var i in existing.Items) Items.Add(i);
 
-                    SupplierId = existing.SupplierId;
 
                     // Ανανέωση προτάσεων για το υπάρχον draft
                     await RefreshSuggestionsAsync();
@@ -169,17 +207,14 @@ namespace HermesPOS.ViewModels
                     ((RelayCommand)PostReceptionCommand).RaiseCanExecuteChanged();
                     return;
                 }
-                else
-                {
-                    // Κρατάμε το MARK της ΑΑΔΕ για το νέο draft
-                    _currentMark = mark;
-                }
+
             }
 
+            _currentReceptionId = null;
+            _currentMark = mark;
+            ((RelayCommand)PostReceptionCommand).RaiseCanExecuteChanged();
             Items.Clear();
             foreach (var it in items) Items.Add(it);
-
-            if (SupplierId <= 0 && supplierId.HasValue) SupplierId = supplierId.Value;
 
             if (SupplierId > 0 && Items.Any())
                 await _receptionService.AutoMapBarcodesAsync(SupplierId, Items);
@@ -357,6 +392,8 @@ namespace HermesPOS.ViewModels
                 _currentMark = null;
                 Items.Clear();
                 Suggestions.Clear();
+                SupplierId = 0;
+                ClearQr();
                 OnPropertyChanged(nameof(HasSuggestions));
 
                 ((RelayCommand)PostReceptionCommand).RaiseCanExecuteChanged();
@@ -467,6 +504,8 @@ namespace HermesPOS.ViewModels
 
                 Items.Clear();
                 Suggestions.Clear();
+                SupplierId = 0;
+                ClearQr();
 
                 OnPropertyChanged(nameof(HasSuggestions));
 
@@ -488,7 +527,7 @@ namespace HermesPOS.ViewModels
                     MessageBoxImage.Error);
             }
         }
-        
+
         private async void CreateProduct(StockReceptionItem? item)
         {
             if (item == null)
@@ -526,7 +565,8 @@ namespace HermesPOS.ViewModels
                 scannedBarcode: barcode,
                 productName: item.Description,
                 supplierId: SupplierId,
-                initialStock: 0
+                initialStock: 0,
+                invoiceQuantity: item.Quantity
             );
 
             var window = new AddProductView(vm);
